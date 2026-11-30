@@ -3,7 +3,7 @@ title: "RetroPet!!!!!"
 github: "https://github.com/PieSquared/RetroPet"
 description: "A Desktop pet shaped like a vintage pc with a touchscreen screen powered by a rasberry pi 3b"
 created_at: "2026-11-12"
-total_time: "12h"
+total_time: "12h 30m"
 ---
 
 # November 12, 2026: Lil bit of planning the project
@@ -148,3 +148,17 @@ I am going to ship this right now after I am done making the journal so thanks f
 ![](https://fabricate.hackclub-assets.com/c6148f19fa2c3dbd4920b06dfb561f3b692600459396aa436e2858576b36c399/image-png/image.png)
 
 **Total time spent: 3h**
+
+# November 30, 2026: Fix project
+<!-- fabricate:entry 4277 -->
+
+## November 30, 2026
+
+## Today
+
+Its been a minute since i logged on but my thing got returned, I decided to scrap the google home thing and i am paying for some stuff myself. I tried finding cheaper 3d printing options but JLC3DP was the cheapest one, I did find magnets for a better price so i used that. Hopefully it gets accepted this time because I want to do another project
+
+![](https://fabricate.hackclub-assets.com/a8a2a592088fa4c36069012c6ebb640cd5a9c92bcf2c49e22cd05be145c5fb80/image-png/image.png)
+![](https://fabricate.hackclub-assets.com/af14c53f5d31c78d655474abf4575f87baab4791c6b45aab41ed1ddd5fb74d26/image-png/image.png)
+
+**Total time spent: 30m**
