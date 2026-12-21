@@ -1,4 +1,5 @@
-import hmac, json, os, queue, random, secrets, signal, sys, threading, time
+import hashlib, hmac, json, os, queue, random, secrets, shutil, signal, subprocess, sys
+import threading, time, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -6,30 +7,32 @@ from PIL import Image, ImageDraw
 
 FB_DEV = os.environ.get("FB_DEV", "/dev/fb0")
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHEET, CAL_FILE, STATE_FILE, SETTINGS_FILE, TOKEN_FILE = (
+SHEET, CAL_FILE, SETTINGS_FILE, TOKEN_FILE = (
     os.path.join(HERE, n) for n in
-    ("sprites.png", "touch_cal.json", "pet_state.json", "settings.json", "token.txt"))
+    ("sprites.png", "touch_cal.json", "settings.json", "token.txt"))
 PORT = int(os.environ.get("RETROPET_PORT", "8765"))
 BACKLIGHT_PIN = 22
-POWER_LED = "/sys/class/leds/PWR/brightness"    # the red light
-POKE_WINDOW = 3                                  # seconds
+POWER_LED = "/sys/class/leds/PWR/brightness"
+POKE_WINDOW = 3 #seconds
+SCRIPT = os.path.abspath(__file__)
+with open(SCRIPT, "rb") as _f:
+    VERSION = hashlib.sha256(_f.read()).hexdigest()[:8]
 MOODS = ["neutral", "happy", "wink", "smug", "sad", "angry", "surprised", "sleepy", "love"]
 
-# Settings the PC app can change. They are saved in settings.json.
+# PC app settings
 DEFAULTS = {
-    "night_enabled": True, "bedtime": 22, "wake_time": 7,   # hours, 0-23
-    "night_brightness": 0.3, "night_timeout": 60,           # 0-1, seconds until screen off
+    "night_enabled": True, "bedtime": 22, "wake_time": 7,
+    "night_brightness": 0.3, "night_timeout": 60,
     "brightness": 1.0, "corner_clock": True, "clock_24h": True,
-    "change_min": 6, "change_max": 14,                      # seconds between face changes
+    "change_min": 6, "change_max": 14,
     "idle_moods": ["neutral", "happy", "wink", "smug", "surprised"],
-    "sad_below": 30, "drop_every": 180,                     # seconds per happiness point lost
-    "pokes": 5,                                             # quick taps that make it angry
-    "stats_every": 0, "stats_for": 10,                      # minutes (0 = never), seconds
+    "pokes": 5,# angry mode
+    "stats_every": 0, "stats_for": 10,#PC stat show thing
 }
 LIMITS = {
     "bedtime": (0, 23), "wake_time": (0, 23), "night_brightness": (0, 1),
     "night_timeout": (5, 3600), "brightness": (0.1, 1), "change_min": (2, 600),
-    "change_max": (2, 600), "sad_below": (0, 100), "drop_every": (30, 3600),
+    "change_max": (2, 600),
     "pokes": (2, 20), "stats_every": (0, 240), "stats_for": (3, 60),
 }
 
@@ -68,8 +71,7 @@ def write_json(path, obj, what):
         os.replace(path + ".tmp", path)
     except OSError as e:
         print(f"Could not save {what}:", e)
-
-
+        
 def load_settings():
     cfg = dict(DEFAULTS)
     try:
@@ -82,7 +84,6 @@ def load_settings():
     except (OSError, ValueError, AttributeError):
         pass
     return cfg
-
 
 def load_token():
     try:
@@ -100,7 +101,6 @@ def load_token():
         print("Could not save token:", e)
     return token
 
-
 def clean_stats(data):
     """Check PC stats from the PC app and return them cleaned up."""
     tops = dict(cpu=100, ram=100, gpu=100, disk=100, cpu_temp=150, gpu_temp=150,
@@ -110,7 +110,6 @@ def clean_stats(data):
     out["name"] = str(data.get("name", ""))[:16]
     return out
 
-
 class Link:
     """Everything shared between the screen loop and the network thread."""
 
@@ -119,7 +118,7 @@ class Link:
         self.commands = queue.Queue()
         self.stats, self.stats_time, self.stats_version = None, 0.0, 0
         self.info = {}
-
+        self.restart = False
 
 def number(lo, hi, cast):
     return lambda v: cast(v) if isinstance(v, (int, float)) and lo <= v <= hi else None
@@ -130,8 +129,32 @@ COMMANDS = {
     "screen": lambda v: v if v in ("on", "off") else None,
     "clock": number(1, 120, float),
     "stats": number(1, 120, float),
-    "happiness": number(0, 100, int),
 }
+
+def install_update(code):
+    """Check a new version of this script, back up the old one and swap it in."""
+    if not isinstance(code, str) or "def start_server(" not in code:
+        raise ValueError("that file is not the pet program")
+    new = SCRIPT + ".new"
+    try:
+        with open(new, "wb") as f:
+            f.write(code.encode())
+        # Load it without running main(), to catch syntax errors and missing modules.
+        check = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='check')"
+        result = subprocess.run([sys.executable, "-c", check, new],
+                                capture_output=True, text=True, timeout=45)
+        if result.returncode:
+            raise ValueError("update rejected: " + result.stderr.strip().splitlines()[-1])
+        shutil.copy2(SCRIPT, SCRIPT + ".bak")
+        shutil.copymode(SCRIPT, new)
+        os.replace(new, SCRIPT)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ValueError(f"update failed: {e}")
+
+
+def restart():
+    args = [a for a in sys.argv[1:] if a != "--calibrate"]
+    os.execv(sys.executable, [sys.executable, SCRIPT, *args])
 
 
 def start_server(link):
@@ -159,7 +182,7 @@ def start_server(link):
             if not self.allowed():
                 return
             if self.path == "/api/state":
-                self.send(200, {"settings": link.cfg, "moods": MOODS, **link.info})
+                self.send(200, {"settings": link.cfg, "moods": MOODS, "version": VERSION, **link.info})
             else:
                 self.send(404, {"error": "not found"})
 
@@ -168,7 +191,7 @@ def start_server(link):
                 return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
-                if length > 8192:
+                if length > (200_000 if self.path == "/api/update" else 8192):
                     raise ValueError("body too large")
                 data = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(data, dict):
@@ -188,6 +211,10 @@ def start_server(link):
                         raise ValueError("bad command")
                     link.commands.put((data["cmd"], value))
                     self.send(200, {"ok": True})
+                elif self.path == "/api/update":
+                    install_update(data.get("code"))
+                    self.send(200, {"ok": True})
+                    link.restart = True
                 else:
                     self.send(404, {"error": "not found"})
             except (ValueError, TypeError, KeyError) as e:
@@ -216,6 +243,12 @@ def to_rgb565(img):
 
 def scaled(img, size):
     return to_rgb565(img.resize(size, Image.NEAREST))
+
+
+def pen(img):
+    d = ImageDraw.Draw(img)
+    d.fontmode = "1"    # no anti-aliasing, so scaled-up text stays sharp
+    return d
 
 
 def center_text(d, width, y, text, fill="white"):
@@ -280,7 +313,7 @@ def calibrate(touch, size, show):
         raw = []
         for i, (x, y) in enumerate([(m, m), (W - m, m), (m, H - m)]):
             img = Image.new("RGB", size, "black")
-            d = ImageDraw.Draw(img)
+            d = pen(img)
             center_text(d, W, H // 2 - 5, f"Tap the cross ({i + 1}/3)")
             d.line((x - 12, y, x + 12, y), fill="magenta", width=2)
             d.line((x, y - 12, x, y + 12), fill="magenta", width=2)
@@ -337,13 +370,11 @@ def fmt_time(cfg):
     return f"{t.tm_hour % 12 or 12}:{t.tm_min:02d}{'am' if t.tm_hour < 12 else 'pm'}"
 
 
-def clock_face(size, happiness, cfg):
+def clock_face(size, cfg):
     img = Image.new("RGB", (80, 60), "black")
-    d = ImageDraw.Draw(img)
-    center_text(d, 80, 6, time.strftime("%a %d %b"))
-    center_text(d, 80, 22, fmt_time(cfg))
-    d.rectangle((15, 40, 65, 45), outline="white")
-    d.rectangle((15, 40, 15 + happiness / 2, 45), fill="magenta")
+    d = pen(img)
+    center_text(d, 80, 18, time.strftime("%a %d %b"))
+    center_text(d, 80, 32, fmt_time(cfg))
     return scaled(img, size)
 
 
@@ -351,11 +382,25 @@ def add_clock(frame, size, text):
     """Draw the time at the top middle of a ready-made screen frame."""
     W, H = size
     img = Image.new("RGB", (48, 14), "black")
-    center_text(ImageDraw.Draw(img), 48, 1, text)
+    center_text(pen(img), 48, 1, text)
     screen = np.frombuffer(frame, dtype=np.uint16).reshape(H, W).copy()
     left = (W - 96) // 2
     clock = np.frombuffer(scaled(img, (96, 28)), dtype=np.uint16)
     screen[2:30, left:left + 96] = clock.reshape(28, 96)
+    return screen.tobytes()
+
+
+def add_stats(frame, size, lines):
+    """Draw a few PC stats in the bottom right corner of a screen frame."""
+    W, H = size
+    w, h = 48, 11 * len(lines) + 2
+    img = Image.new("RGB", (w, h), "black")
+    d = pen(img)
+    for i, line in enumerate(lines):
+        d.text((w - 2 - d.textlength(line), 1 + 11 * i), line, fill="white")
+    screen = np.frombuffer(frame, dtype=np.uint16).reshape(H, W).copy()
+    small = np.frombuffer(scaled(img, (w * 2, h * 2)), dtype=np.uint16)
+    screen[H - h * 2:, W - w * 2:] = small.reshape(h * 2, w * 2)
     return screen.tobytes()
 
 
@@ -370,7 +415,7 @@ def stats_screen(size, stats, fresh):
     """Draw the PC stats. Drawn small and scaled up for a chunky retro look."""
     w, h = size[0] // 2, size[1] // 2
     img = Image.new("RGB", (w, h), "black")
-    d = ImageDraw.Draw(img)
+    d = pen(img)
     if not (fresh and stats):
         center_text(d, w, 38, "PC OFFLINE", fill="red")
         center_text(d, w, 54, "Open RetroPet Control")
@@ -405,20 +450,11 @@ def set_power_led(lit):
 
 
 def startup(faces, show):
-    """Wake up: asleep, startled, wink, happy."""
     for mood, seconds in [("sleepy", 1.5), ("surprised", 0.8), ("wink", 0.8), ("happy", 1.2)]:
         if mood in faces:
             for i in range(int(seconds * 8)):
                 show(faces[mood][i % len(faces[mood])])
                 time.sleep(0.125)
-
-
-def load_happiness():
-    try:
-        with open(STATE_FILE) as f:
-            return max(0, min(100, int(json.load(f)["happiness"])))
-    except (OSError, ValueError, KeyError, TypeError):
-        return 80
 
 
 def main():
@@ -447,8 +483,7 @@ def main():
         print("No backlight control:", e)
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    happiness = load_happiness()
-    link.info = {"face": "happy", "happiness": happiness, "night": is_night(cfg),
+    link.info = {"face": "happy", "night": is_night(cfg),
                  "screen_on": True, "pc_connected": False}
 
     try:
@@ -463,7 +498,7 @@ def main():
                     pass
             cal = cal or calibrate(touch, (W, H), show)
 
-        start = last_touch = last_drop = last_save = next_stats = time.monotonic()
+        start = last_touch = next_stats = time.monotonic()
         face, shown = "happy", None
         next_change = start + 8
         switched_off = False      # turned off by holding the screen
@@ -477,7 +512,7 @@ def main():
             face, shown, start = mood, None, time.monotonic()
             next_change = start + seconds
 
-        while True:
+        while not link.restart:
             now = time.monotonic()
             night = is_night(cfg)
             tap = touch.poll()
@@ -485,9 +520,6 @@ def main():
 
             while not link.commands.empty():   # commands sent from the PC
                 cmd, value = link.commands.get()
-                if cmd == "happiness":
-                    happiness = value
-                    continue
                 last_touch = now
                 if cmd == "screen":
                     switched_off = value == "off"
@@ -510,7 +542,6 @@ def main():
                     switched_off = False
                     react("surprised", 2)
                 elif is_swipe(cal, touch.points, (W, H)):
-                    happiness = min(100, happiness + 15)
                     react("love")
                 elif held >= 1:
                     switched_off = True
@@ -518,7 +549,6 @@ def main():
                     x, y = (to_screen(cal, a, raw_x, raw_y) for a in "xy")
                     taps = [t for t in taps if now - t < POKE_WINDOW] + [now]
                     if len(taps) >= cfg["pokes"]:
-                        happiness = max(0, happiness - 10)
                         taps = []
                         react("angry", 5)
                     elif y < H / 4:               # top: clock, then PC stats, then back
@@ -527,8 +557,7 @@ def main():
                         elif not showing_stats:
                             clock_until = now + 4
                         shown = None
-                    elif y >= H * 3 / 4:          # bottom: feed
-                        happiness = min(100, happiness + 20)
+                    elif y >= H * 3 / 4:          # bottom: happy face
                         react("happy")
                     else:                         # left: previous, right: next, middle: random
                         i = moods.index(face)
@@ -538,14 +567,6 @@ def main():
                             react(moods[(i + 1) % len(moods)])
                         else:
                             react(random.choice([m for m in moods if m != face] or moods))
-
-            if now - last_drop >= cfg["drop_every"]:   # happiness only drops during the day
-                last_drop = now
-                if not night:
-                    happiness = max(0, happiness - 1)
-            if now - last_save >= 300:
-                write_json(STATE_FILE, {"happiness": happiness}, "happiness")
-                last_save = now
 
             on = not switched_off and not (night and now - last_touch > cfg["night_timeout"])
             if on != was_on:
@@ -571,8 +592,6 @@ def main():
                 if now >= next_change:
                     if night:
                         mood = "sleepy"
-                    elif happiness < cfg["sad_below"]:
-                        mood = "sad"
                     else:
                         mood = random.choice([m for m in cfg["idle_moods"] if m in faces] or moods)
                     react(mood, random.uniform(cfg["change_min"],
@@ -584,30 +603,49 @@ def main():
                 elif now < clock_until:
                     key = ("clock", fmt_time(cfg))
                     if key != shown:
-                        show(clock_face((W, H), happiness, cfg))
+                        show(clock_face((W, H), cfg))
                 else:
                     frame = int((now - start) * 4) % len(faces[face])
                     text = fmt_time(cfg) if cfg["corner_clock"] else ""
-                    key = (frame, text)
+                    corner = tuple(f"{k.upper()} {link.stats[k]:.0f}%" for k in ("cpu", "ram", "gpu")
+                                   if link.stats[k] is not None) if fresh else ()
+                    key = (frame, text, corner)
                     if key != shown:
                         data = faces[face][frame]
-                        show(add_clock(data, (W, H), text) if text else data)
+                        if text:
+                            data = add_clock(data, (W, H), text)
+                        if corner:
+                            data = add_stats(data, (W, H), corner)
+                        show(data)
                 shown = key
 
-            link.info = {"face": face, "happiness": happiness, "night": night,
+            link.info = {"face": face, "night": night,
                          "screen_on": on, "pc_connected": fresh}
             time.sleep(0.05)
     except KeyboardInterrupt:
         pass
     finally:
-        write_json(STATE_FILE, {"happiness": happiness}, "happiness")
         set_power_led(True)
         show(black)
         if backlight:
             backlight.off()
+            backlight.close()
         if server:
             server.shutdown()
+            server.server_close()
+    if link.restart:
+        os.environ["RETROPET_UPDATED"] = str(time.time())
+        restart()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        # A new version that crashes in its first minute is swapped back for the old one.
+        updated = float(os.environ.pop("RETROPET_UPDATED", 0))
+        if time.time() - updated > 60 or not os.path.exists(SCRIPT + ".bak"):
+            raise
+        traceback.print_exc()
+        shutil.copy2(SCRIPT + ".bak", SCRIPT)
+        restart()
