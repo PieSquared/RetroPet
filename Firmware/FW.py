@@ -12,6 +12,7 @@ FB_DEV = os.environ.get("FB_DEV", "/dev/fb0")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHEET = os.path.join(HERE, "sprites.png")
 CAL_FILE = os.path.join(HERE, "touch_cal.json")
+BACKLIGHT_PIN = 22
 MOODS = ["neutral", "happy", "wink", "smug", "sad", "angry", "surprised", "sleepy", "love"]
 
 
@@ -93,8 +94,10 @@ def calibrate(touch, size, show):
             d.line((x, y - 12, x, y + 12), fill="magenta", width=2)
             show(to_rgb565(img))
 
+            while touch.poll():   # throw away leftover taps
+                pass
             tap = None
-            while not tap or tap[3] < 3:
+            while not tap or tap[3] < 1:
                 tap = touch.poll()
                 time.sleep(0.03)
             raw.append(tap[1:3])
@@ -146,6 +149,14 @@ def main():
     except Exception as e:
         print("No button:", e)
 
+    backlight = None
+    try:
+        from gpiozero import LED
+        backlight = LED(BACKLIGHT_PIN)
+        backlight.on()
+    except Exception as e:
+        print("No backlight control:", e)
+
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     try:
@@ -193,6 +204,8 @@ def main():
                 on = not on
                 if not on:
                     show(black)
+                if backlight:
+                    backlight.value = on
                 shown, start, next_change = None, now, now + 8
             elif on and not new_face and now >= next_change:
                 new_face = random.choice([m for m in moods if m != face] or moods)
@@ -211,6 +224,8 @@ def main():
         pass
     finally:
         show(black)
+        if backlight:
+            backlight.off()
 
 
 if __name__ == "__main__":
