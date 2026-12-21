@@ -50,6 +50,14 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
+echo "Letting the pet control the red light"
+sudo sed -i '/^dtparam=pwr_led_/d' /boot/firmware/config.txt
+sudo mkdir -p "/etc/systemd/system/$SERVICE_NAME.service.d"
+sudo tee "/etc/systemd/system/$SERVICE_NAME.service.d/led.conf" > /dev/null <<'EOF'
+[Service]
+ExecStartPre=+/bin/sh -c "chgrp gpio /sys/class/leds/PWR/brightness; chmod g+w /sys/class/leds/PWR/brightness"
+EOF
+
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE_NAME"
 
