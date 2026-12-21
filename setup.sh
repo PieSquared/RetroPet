@@ -52,6 +52,11 @@ EOF
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE_NAME"
 
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+sudo apt-get install -y device-tree-compiler
+dtc -@ -I dts -O dtb -o /tmp/touch-even.dtbo "$REPO_DIR/Firmware/touch-even.dts" || exit 1
+sudo cp /tmp/touch-even.dtbo /boot/firmware/overlays/ || exit 1
+
 echo "Done. Rebooting..."
 sleep 3
 sudo reboot
