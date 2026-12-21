@@ -12,10 +12,11 @@ sudo apt update
 sudo apt install -y \
     curl python3-full python3-venv \
     python3-gpiozero python3-pil python3-spidev \
-    python3-lgpio python3-rpi-lgpio
+    python3-lgpio python3-rpi-lgpio \
+    python3-evdev python3-numpy
 
-echo "Enabling SPI"
-sudo raspi-config nonint do_spi 0
+echo "Disabling standard SPI (frees GPIO 7 and 8 for touch)"
+sudo raspi-config nonint do_spi 1
 
 echo "Adding $RUN_USER to spi and gpio groups"
 sudo usermod -aG spi,gpio "$RUN_USER"
@@ -52,10 +53,13 @@ EOF
 sudo systemctl daemon-reload
 sudo systemctl enable "$SERVICE_NAME"
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Build and install the touch overlay
+curl -fL "$REPO_RAW/touch-even.dts" -o "$INSTALL_DIR/touch-even.dts"
 sudo apt-get install -y device-tree-compiler
-dtc -@ -I dts -O dtb -o /tmp/touch-even.dtbo "$REPO_DIR/Firmware/touch-even.dts" || exit 1
+dtc -@ -I dts -O dtb -o /tmp/touch-even.dtbo "$INSTALL_DIR/touch-even.dts" || exit 1
 sudo cp /tmp/touch-even.dtbo /boot/firmware/overlays/ || exit 1
+grep -qx 'dtoverlay=touch-even' /boot/firmware/config.txt ||
+    printf '\n[all]\ndtoverlay=touch-even\n' | sudo tee -a /boot/firmware/config.txt > /dev/null
 
 echo "Done. Rebooting..."
 sleep 3
