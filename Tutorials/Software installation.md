@@ -27,4 +27,20 @@ Note: Make sure your Raspberry Pi is connected to the internet before running th
 
 8. Wait for the installation to finish.
 
+# Install the Software
+
+1. Download the PC software, `RetroPetControl.py`, and install what it needs:
+   ```
+   pip install psutil pillow
+   ```
+2. Get your IP address and token by running these commands on your RetroPet:
+   ```
+   hostname -I
+   cat ~/retropet/token.txt
+   ```
+3. Run `python RetroPetControl.py` on your PC.
+4. Enter the IP address under **Pet address**, paste in the token and click **Connect**.
+
+** Optional: Make it a startup app **
+
 Done! Your Retro Pets software should now be installed after it reboots
