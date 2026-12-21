@@ -142,13 +142,6 @@ def main():
     black = bytes(W * H * 2)
     touch = Touch()
 
-    button = None
-    try:
-        from gpiozero import Button
-        button = Button(17, bounce_time=0.05)
-    except Exception as e:
-        print("No button:", e)
-
     backlight = None
     try:
         from gpiozero import LED
@@ -170,7 +163,7 @@ def main():
                 pass
             cal = cal or calibrate(touch, (W, H), show)
 
-        on, was_pressed = True, False
+        on = True
         face, shown = moods[0], None
         start = time.monotonic()
         next_change = start + 8
@@ -194,11 +187,6 @@ def main():
                         new_face = moods[(i + 1) % len(moods)]
                     else:
                         new_face = random.choice([m for m in moods if m != face] or moods)
-
-            pressed = bool(button and button.is_pressed)
-            if pressed and not was_pressed:
-                toggle = True
-            was_pressed = pressed
 
             if toggle:
                 on = not on
