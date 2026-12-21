@@ -71,7 +71,8 @@ def write_json(path, obj, what):
         os.replace(path + ".tmp", path)
     except OSError as e:
         print(f"Could not save {what}:", e)
-        
+
+
 def load_settings():
     cfg = dict(DEFAULTS)
     try:
@@ -84,6 +85,7 @@ def load_settings():
     except (OSError, ValueError, AttributeError):
         pass
     return cfg
+
 
 def load_token():
     try:
@@ -101,6 +103,7 @@ def load_token():
         print("Could not save token:", e)
     return token
 
+
 def clean_stats(data):
     """Check PC stats from the PC app and return them cleaned up."""
     tops = dict(cpu=100, ram=100, gpu=100, disk=100, cpu_temp=150, gpu_temp=150,
@@ -109,6 +112,7 @@ def clean_stats(data):
            for k, top in tops.items()}
     out["name"] = str(data.get("name", ""))[:16]
     return out
+
 
 class Link:
     """Everything shared between the screen loop and the network thread."""
@@ -120,6 +124,7 @@ class Link:
         self.info = {}
         self.restart = False
 
+
 def number(lo, hi, cast):
     return lambda v: cast(v) if isinstance(v, (int, float)) and lo <= v <= hi else None
 
@@ -128,8 +133,8 @@ COMMANDS = {
     "mood": lambda v: v if v in MOODS else None,
     "screen": lambda v: v if v in ("on", "off") else None,
     "clock": number(1, 120, float),
-    "stats": number(1, 120, float),
 }
+
 
 def install_update(code):
     """Check a new version of this script, back up the old one and swap it in."""
@@ -528,10 +533,8 @@ def main():
                 clock_until = stats_until = 0
                 if cmd == "mood":
                     react(value, 10)
-                elif cmd == "clock":
+                else:   # clock
                     clock_until, shown = now + value, None
-                else:
-                    stats_until, shown = now + value, None
 
             if tap:
                 held, raw_x, raw_y, _ = tap
